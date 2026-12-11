@@ -1,0 +1,32 @@
+DIRT TOWN MORE PLAYERS - originally created by PSYCHO
+=====================================================
+Updated to v1.3.0 by rmavalli96 to keep the mod working after the
+December 10, 2026 Dirt Town update (all creation credits to PSYCHO).
+
+Lets you play Dirt Town with up to 8 players instead of 4.
+
+IMPORTANT (after the December 10, 2026 Dirt Town update):
+- BOTH the person HOSTING and friends JOINING need this running when playing
+  with 5 to 8 players.
+- Dirt Town now checks the 4-player cap on the client when receiving the host's
+  welcome packet ("the host's game is modified, and this game cannot join it"),
+  so unmodded joiners are turned away if assigned slot 5 to 8.
+
+
+HOW TO USE
+1. Unzip this and put DirtTownMorePlayers.exe anywhere (Desktop is fine).
+2. Double-click it. Nothing else to install.
+   - If a blue "Windows protected your PC" box shows up:
+     click "More info", then "Run anyway". It only asks the first time.
+3. Leave the app open (minimised is fine) on the host and on joining PCs.
+4. Start Dirt Town and host or join a game like normal.
+
+Pick how many players (4 to 8) with the buttons in the app.
+8 is the most Dirt Town can handle.
+
+It doesn't change any game files. Close the app and restart the game
+and everything is back to normal.
+
+Works with Dirt Town 0.1.0, the staging (beta) branch, and the 2026-12-10
+update. If a game update changes things too much, the app will say
+"Dirt Town was updated" and won't touch the game until the mod is updated.

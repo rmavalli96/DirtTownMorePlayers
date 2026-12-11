@@ -1,0 +1,16 @@
+# Local game installation (do not commit copyrighted game files)
+Dirt Town/
+
+# Local AI / OpenSpec tooling
+.agents/
+openspec/
+
+# Build & IDE artifacts
+bin/
+obj/
+.vs/
+*.pdb
+*.user
+*.suo
+*.png
+
