@@ -19,9 +19,13 @@ namespace DirtTownMorePlayers
         private readonly Label lastAction = new Label();
         private readonly Label hint = new Label();
         private readonly Dictionary<int, Button> pickButtons = new Dictionary<int, Button>();
+        private readonly Dictionary<RainMode, Button> rainButtons = new Dictionary<RainMode, Button>();
+        private readonly Label rainNote = new Label();
         private int wanted = 8;
+        private RainMode wantedRain = RainMode.Normal;
         private bool snapshotMode;
         private int lastFailedPid;
+        private int lastFailedRainPid;
         private readonly float dpiScale = 1f;
 
         protected override bool ShowWithoutActivation => snapshotMode;
@@ -139,6 +143,30 @@ namespace DirtTownMorePlayers
                 pickRow.Controls.Add(b);
             }
 
+            var rainLabel = new Label
+            {
+                Text = "Rain override",
+                AutoSize = true,
+                Margin = new Padding(0, S(2), 0, S(6))
+            };
+
+            var rainRow = Row(S(2));
+            foreach (var mode in new[] { RainMode.Normal, RainMode.Off, RainMode.On })
+            {
+                var m = mode;
+                var b = Btn(RainTitle(m), (_, __) => PickRain(m));
+                b.MinimumSize = new Size(S(68), S(34));
+                rainButtons[m] = b;
+                rainRow.Controls.Add(b);
+            }
+
+            rainNote.AutoSize = true;
+            rainNote.ForeColor = Theme.Muted;
+            rainNote.MaximumSize = new Size(S(430), 0);
+            rainNote.Margin = new Padding(0, 0, 0, S(8));
+            rainNote.Font = new Font("Segoe UI", 8.75f);
+            rainNote.Text = "Applied on simulation ticks (in multiplayer, set by host).";
+
             lastAction.AutoSize = true;
             lastAction.Margin = new Padding(0, 0, 0, S(6));
             lastAction.MaximumSize = new Size(S(430), 0);
@@ -148,14 +176,15 @@ namespace DirtTownMorePlayers
             hint.MaximumSize = new Size(S(430), 0);
             hint.Margin = Padding.Empty;
             hint.Font = new Font("Segoe UI", 9f);
-            hint.Text = "Both the host and joining players need this running for 5-8 player games (since the Dec 10 update checks the 4-player cap on the client too). Keep this window open while playing (minimised is fine). It changes the running game, not its files, so Dirt Town is back to 4 players whenever it starts without this app. 8 is the most the game's networking can keep track of.";
+            hint.Text = "Both the host and joining players need this running for 5-8 player games (since the Dec 10 update checks the 4-player cap on the client too). Keep this window open while playing (minimised is fine). All changes stay in memory, so Dirt Town returns to normal whenever it starts without this app.";
 
-            var items = new Control[] { hdr, statusRow, big, sub, pickLabel, pickRow, lastAction, hint };
+            var items = new Control[] { hdr, statusRow, big, sub, pickLabel, pickRow, rainLabel, rainRow, rainNote, lastAction, hint };
             foreach (var c in items)
                 root.Controls.Add(c);
 
             Controls.Add(root);
             ShowPick();
+            ShowRainPick();
             Poll(!snapshotMode);
             tick.Tick += (_, __) => Poll(true);
             Shown += (_, __) =>
@@ -201,6 +230,27 @@ namespace DirtTownMorePlayers
             Poll(true);
         }
 
+        private void PickRain(RainMode mode)
+        {
+            wantedRain = mode;
+            lastFailedRainPid = 0;
+            SaveSettings();
+            ShowRainPick();
+            var st = game.Refresh();
+            if (st != PatchState.NotRunning && st != PatchState.NoAccess)
+            {
+                if (game.CurrentRain == RainMode.Unavailable)
+                    SetResult(Theme.Bad, "Rain control isn't available on this Dirt Town version.");
+                else
+                    Report(game.ApplyRain(mode));
+            }
+            else
+            {
+                SetResult(Theme.Muted, string.Format("Saved: rain {0}. It goes into Dirt Town as soon as the game is running.", mode.ToString().ToLowerInvariant()));
+            }
+            Poll(true);
+        }
+
         private void Poll(bool applyChanges)
         {
             var st = game.Refresh();
@@ -208,6 +258,15 @@ namespace DirtTownMorePlayers
             {
                 var r = game.Apply(wanted);
                 if (!r.Item1) lastFailedPid = game.Pid;
+                Report(r);
+                st = game.Refresh();
+            }
+
+            if (applyChanges && st != PatchState.NotRunning && st != PatchState.NoAccess
+                && game.CurrentRain != RainMode.Unavailable && game.CurrentRain != wantedRain && game.Pid != lastFailedRainPid)
+            {
+                var r = game.ApplyRain(wantedRain);
+                if (!r.Item1) lastFailedRainPid = game.Pid;
                 Report(r);
                 st = game.Refresh();
             }
@@ -235,6 +294,39 @@ namespace DirtTownMorePlayers
                     SetText(sub, "if Dirt Town runs as administrator, run this app as administrator too");
                     break;
             }
+
+            UpdateRainNote(st);
+        }
+
+        private void UpdateRainNote(PatchState st)
+        {
+            if (st == PatchState.NotRunning || st == PatchState.NoAccess)
+            {
+                rainNote.ForeColor = Theme.Muted;
+                SetText(rainNote, string.Format("Rain: {0} (applied when game starts; host sets multiplayer rain).", RainTitle(wantedRain)));
+                return;
+            }
+
+            if (game.CurrentRain == RainMode.Unavailable)
+            {
+                rainNote.ForeColor = Theme.Bad;
+                SetText(rainNote, "Rain hook unavailable on this build (player cap unaffected).");
+                return;
+            }
+
+            rainNote.ForeColor = Theme.Muted;
+            string detail = game.CurrentRain == RainMode.Off ? "0.0 mm/h" : (game.CurrentRain == RainMode.On ? "10.0 mm/h" : "vanilla");
+            SetText(rainNote, string.Format("Rain active: {0} ({1}; applied on simulation ticks, host sets multiplayer).", RainTitle(game.CurrentRain), detail));
+        }
+
+        private static string RainTitle(RainMode mode)
+        {
+            switch (mode)
+            {
+                case RainMode.Off: return "Off";
+                case RainMode.On: return "On";
+                default: return "Normal";
+            }
         }
 
         private void Report(ValueTuple<bool, string> r) => SetResult(r.Item1 ? Theme.Good : Theme.Bad, r.Item2);
@@ -248,13 +340,20 @@ namespace DirtTownMorePlayers
         private void ShowPick()
         {
             foreach (var kv in pickButtons)
-            {
-                bool on = kv.Key == wanted;
-                var b = kv.Value;
-                b.BackColor = on ? Theme.AccentDark : Theme.Panel;
-                b.ForeColor = on ? Theme.Accent : Theme.Text;
-                b.FlatAppearance.BorderColor = on ? Theme.Accent : Theme.Edge;
-            }
+                StylePickButton(kv.Value, kv.Key == wanted);
+        }
+
+        private void ShowRainPick()
+        {
+            foreach (var kv in rainButtons)
+                StylePickButton(kv.Value, kv.Key == wantedRain);
+        }
+
+        private static void StylePickButton(Button b, bool on)
+        {
+            b.BackColor = on ? Theme.AccentDark : Theme.Panel;
+            b.ForeColor = on ? Theme.Accent : Theme.Text;
+            b.FlatAppearance.BorderColor = on ? Theme.Accent : Theme.Edge;
         }
 
         private void SetStatus(Color c, string text)
@@ -276,8 +375,13 @@ namespace DirtTownMorePlayers
                 foreach (var line in File.ReadAllLines(SettingsPath))
                 {
                     var parts = line.Split(new[] { '=' }, 2);
-                    if (parts.Length == 2 && parts[0].Trim() == "players" && int.TryParse(parts[1].Trim(), out int v))
+                    if (parts.Length != 2) continue;
+                    string key = parts[0].Trim().ToLowerInvariant();
+                    string val = parts[1].Trim();
+                    if (key == "players" && int.TryParse(val, out int v))
                         wanted = Math.Max(4, Math.Min(8, v));
+                    else if (key == "rain" && GamePatch.TryParseRainMode(val, out var r))
+                        wantedRain = r;
                 }
             }
             catch { }
@@ -288,7 +392,11 @@ namespace DirtTownMorePlayers
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
-                File.WriteAllLines(SettingsPath, new[] { "players=" + wanted.ToString() });
+                File.WriteAllLines(SettingsPath, new[]
+                {
+                    "players=" + wanted.ToString(),
+                    "rain=" + wantedRain.ToString().ToLowerInvariant()
+                });
             }
             catch { }
         }

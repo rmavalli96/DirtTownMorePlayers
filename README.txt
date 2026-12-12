@@ -1,9 +1,11 @@
 DIRT TOWN MORE PLAYERS - originally created by PSYCHO
 =====================================================
-Updated to v1.3.0 by rmavalli96 to keep the mod working after the
-December 10, 2026 Dirt Town update (all creation credits to PSYCHO).
+Updated to v1.4.1 by rmavalli96 to keep the mod working after the
+December 10, 2026 Dirt Town update and add a permanent rain toggle
+(all original creation credits belong to PSYCHO).
 
-Lets you play Dirt Town with up to 8 players instead of 4.
+Lets you play Dirt Town with up to 8 players instead of 4, and
+optionally lock rain Normal / Off / On while playing.
 
 IMPORTANT (after the December 10, 2026 Dirt Town update):
 - BOTH the person HOSTING and friends JOINING need this running when playing
@@ -21,8 +23,13 @@ HOW TO USE
 3. Leave the app open (minimised is fine) on the host and on joining PCs.
 4. Start Dirt Town and host or join a game like normal.
 
-Pick how many players (4 to 8) with the buttons in the app.
-8 is the most Dirt Town can handle.
+Pick how many players (4 to 8) and the Rain override (Normal, Off, or On):
+- Normal: default game weather.
+- Off: forces rain rate to 0.0 mm/h on every simulation tick (no rain).
+- On: forces rain rate to 10.0 mm/h on every simulation tick (continuous rain).
+- Applied purely in memory while running (takes effect on unpaused simulation
+  ticks). In multiplayer, the host syncs weather for the session, so the host
+  should set the rain mode (joiners can keep Normal or match the host).
 
 It doesn't change any game files. Close the app and restart the game
 and everything is back to normal.

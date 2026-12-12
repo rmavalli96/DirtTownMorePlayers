@@ -15,6 +15,14 @@ namespace DirtTownMorePlayers
         Ready
     }
 
+    internal enum RainMode
+    {
+        Normal,
+        Off,
+        On,
+        Unavailable
+    }
+
     internal sealed class GamePatch : IDisposable
     {
         internal sealed class Site
@@ -53,6 +61,22 @@ namespace DirtTownMorePlayers
             }
         }
 
+        internal sealed class RainSites
+        {
+            public long StepWeatherRva { get; }
+            public long[] CallRvas { get; }
+            public long CaveRva { get; }
+            public byte PadByte { get; }
+
+            public RainSites(long stepWeatherRva, long[] callRvas, long caveRva, byte padByte = 0x00)
+            {
+                StepWeatherRva = stepWeatherRva;
+                CallRvas = callRvas;
+                CaveRva = caveRva;
+                PadByte = padByte;
+            }
+        }
+
         internal const int Normal = 4;
         internal const int Min = 2;
         internal const int Max = 8;
@@ -60,6 +84,24 @@ namespace DirtTownMorePlayers
         private const string RefusalLog = "net: a joiner is turned away, the session holds %d players";
         private const string WelcomeLog = "net: the host's welcome gives player %u, and a session holds %d: its game is modified";
         private const string RosterLog = "net: the host's roster names player %u, and a session holds %d: its game is modified, %zu past the walkers left out";
+        private const string WeatherLog = "season: %s turns %s at tick %d for %d tick(s), rain %.1f mm/h, snow %.2f m/h";
+        private const int RainStubLen = 24;
+        private const int RainCallOffset = 4;
+        private const int RainMovOffset = 9;
+        private const int RainImmOffset = 15;
+        private const int RainEpilogueOffset = 19;
+        private const int CallRel32Len = 5;
+        private const uint RainOffFloatBits = 0x00000000u;
+        private const uint RainOnFloatBits = 0x41200000u;
+        private static readonly byte[] RainStubPrologue = { 0x48, 0x83, 0xEC, 0x28 };
+        private static readonly byte[] RainStubMovPrefix = { 0xC7, 0x83, 0x50, 0x08, 0x00, 0x00 };
+        private static readonly byte[] RainStubEpilogue = { 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+        private static readonly byte[] KnownRainPrologue = { 0x48, 0x81, 0xEC, 0xB8, 0x00, 0x00, 0x00 };
+        private static readonly RainSites KnownRain20261210 = new RainSites(
+            0xC728E0,
+            new long[] { 0xEE859A, 0xEEC1DD },
+            0x1BACE40,
+            0x00);
 
         private static readonly Site[] Known20261210 = new[]
         {
@@ -84,9 +126,12 @@ namespace DirtTownMorePlayers
         private long exeBase;
         private Site[] sites;
         private string how = "-";
+        private RainSites rainSites;
+        private string rainHow = "-";
 
         public int Pid => proc != null ? proc.Id : 0;
         public int CurrentMax { get; private set; }
+        public RainMode CurrentRain { get; private set; } = RainMode.Unavailable;
 
         public PatchState Refresh()
         {
@@ -104,6 +149,7 @@ namespace DirtTownMorePlayers
                 if (procs.Length == 0)
                 {
                     CurrentMax = 0;
+                    CurrentRain = RainMode.Unavailable;
                     return PatchState.NotRunning;
                 }
 
@@ -135,7 +181,10 @@ namespace DirtTownMorePlayers
                 handle = h;
                 exeBase = baseAddr;
                 sites = Find((rva, len) => ReadBytes(exeBase + rva, len), out how);
+                rainSites = FindRain((rva, len) => ReadBytes(exeBase + rva, len), out rainHow);
             }
+
+            CurrentRain = ReadRainMode(rainSites, (rva, len) => ReadBytes(exeBase + rva, len));
 
             var vals = sites != null ? ReadValues(sites, (rva, len) => ReadBytes(exeBase + rva, len)) : null;
             if (vals == null)
@@ -388,6 +437,214 @@ namespace DirtTownMorePlayers
             return hit;
         }
 
+        internal static RainSites FindRain(Func<long, int, byte[]> readRva, out string how, bool forceLocate = false)
+        {
+            if (!forceLocate)
+            {
+                var prologue = readRva(KnownRain20261210.StepWeatherRva, KnownRainPrologue.Length);
+                if (BytesEqual(prologue, 0, KnownRainPrologue) &&
+                    ReadRainMode(KnownRain20261210, readRva) != RainMode.Unavailable)
+                {
+                    how = "2026-12-10";
+                    return KnownRain20261210;
+                }
+            }
+
+            var located = LocateRain(readRva);
+            how = located == null ? "not found" : "found by search";
+            return located;
+        }
+
+        internal static RainSites LocateRain(Func<long, int, byte[]> readRva)
+        {
+            var secs = Sections(readRva);
+            if (secs == null) return null;
+            var textSec = secs.FirstOrDefault(s => s.Name == ".text");
+            var rdataSec = secs.FirstOrDefault(s => s.Name == ".rdata");
+            var pdataSec = secs.FirstOrDefault(s => s.Name == ".pdata");
+            if (textSec == null || rdataSec == null || pdataSec == null) return null;
+
+            var code = readRva(textSec.Rva, textSec.Size);
+            var rdata = readRva(rdataSec.Rva, rdataSec.Size);
+            var pdata = readRva(pdataSec.Rva, pdataSec.Size);
+            if (code == null || rdata == null || pdata == null) return null;
+
+            int strOff = IndexOf(rdata, Encoding.ASCII.GetBytes(WeatherLog + "\0"));
+            if (strOff < 0) return null;
+            long strRva = rdataSec.Rva + strOff;
+
+            int leaOff = FindUniqueLeaRcx(code, textSec.Rva, strRva);
+            if (leaOff < 0) return null;
+
+            long stepWeatherRva = FindPdataFunctionStart(pdata, textSec.Rva + leaOff);
+            if (stepWeatherRva < 0) return null;
+
+            long textEnd = textSec.Rva + textSec.Size;
+            long caveRva = (textEnd + 15L) & ~15L;
+            if (caveRva + RainStubLen > textSec.Rva + textSec.RawSize) return null;
+
+            var cave = readRva(caveRva, RainStubLen);
+            if (cave == null || cave.Length < RainStubLen) return null;
+            bool allZero = cave.All(b => b == 0x00);
+            bool allCc = !allZero && cave.All(b => b == 0xCC);
+            bool caveIsPad = allZero || allCc;
+            bool caveIsStub = !caveIsPad && ReadStubMode(cave, caveRva, stepWeatherRva) != RainMode.Unavailable;
+            if (!caveIsPad && !caveIsStub) return null;
+
+            byte padByte = allCc ? (byte)0xCC : (byte)0x00;
+
+            var callRvas = new List<long>();
+            for (int i = 0; i + CallRel32Len <= code.Length; i++)
+            {
+                if (code[i] == 0xE8)
+                {
+                    long target = textSec.Rva + i + CallRel32Len + BitConverter.ToInt32(code, i + 1);
+                    if (target == stepWeatherRva || (caveIsStub && target == caveRva))
+                        callRvas.Add(textSec.Rva + i);
+                }
+            }
+            if (callRvas.Count == 0 || callRvas.Count > 16) return null;
+
+            var rain = new RainSites(stepWeatherRva, callRvas.ToArray(), caveRva, padByte);
+            return ReadRainMode(rain, readRva) != RainMode.Unavailable ? rain : null;
+        }
+
+        private static long FindPdataFunctionStart(byte[] pdata, long rva)
+        {
+            long hit = -1;
+            for (int i = 0; i + 12 <= pdata.Length; i += 12)
+            {
+                uint begin = BitConverter.ToUInt32(pdata, i);
+                uint end = BitConverter.ToUInt32(pdata, i + 4);
+                if (rva >= begin && rva < end)
+                {
+                    if (hit >= 0) return -1;
+                    hit = begin;
+                }
+            }
+            return hit;
+        }
+
+        internal static RainMode ReadRainMode(RainSites rain, Func<long, int, byte[]> readRva)
+        {
+            if (rain == null || rain.CallRvas == null || rain.CallRvas.Length == 0)
+                return RainMode.Unavailable;
+
+            var cave = readRva(rain.CaveRva, RainStubLen);
+            if (cave == null || cave.Length < RainStubLen)
+                return RainMode.Unavailable;
+
+            long expectedTarget = -1;
+            foreach (var callRva in rain.CallRvas)
+            {
+                var callBuf = readRva(callRva, CallRel32Len);
+                if (callBuf == null || callBuf.Length < CallRel32Len || callBuf[0] != 0xE8)
+                    return RainMode.Unavailable;
+
+                long target = callRva + CallRel32Len + BitConverter.ToInt32(callBuf, 1);
+                if (expectedTarget < 0)
+                    expectedTarget = target;
+                else if (expectedTarget != target)
+                    return RainMode.Unavailable;
+            }
+
+            if (expectedTarget == rain.StepWeatherRva)
+            {
+                bool allZero = cave.All(b => b == 0x00);
+                bool allCc = !allZero && cave.All(b => b == 0xCC);
+                return (allZero || allCc) ? RainMode.Normal : RainMode.Unavailable;
+            }
+
+            if (expectedTarget == rain.CaveRva)
+                return ReadStubMode(cave, rain.CaveRva, rain.StepWeatherRva);
+
+            return RainMode.Unavailable;
+        }
+
+        private static RainMode ReadStubMode(byte[] cave, long caveRva, long stepWeatherRva)
+        {
+            if (cave == null || cave.Length < RainStubLen)
+                return RainMode.Unavailable;
+
+            if (!BytesEqual(cave, 0, RainStubPrologue) || cave[RainCallOffset] != 0xE8)
+                return RainMode.Unavailable;
+
+            long stepTarget = caveRva + RainCallOffset + CallRel32Len + BitConverter.ToInt32(cave, RainCallOffset + 1);
+            if (stepTarget != stepWeatherRva)
+                return RainMode.Unavailable;
+
+            if (!BytesEqual(cave, RainMovOffset, RainStubMovPrefix) || !BytesEqual(cave, RainEpilogueOffset, RainStubEpilogue))
+                return RainMode.Unavailable;
+
+            uint bits = BitConverter.ToUInt32(cave, RainImmOffset);
+            if (bits == RainOffFloatBits) return RainMode.Off;
+            if (bits == RainOnFloatBits) return RainMode.On;
+            return RainMode.Unavailable;
+        }
+
+        private static bool BytesEqual(byte[] buf, int offset, byte[] expected)
+        {
+            if (buf == null || offset < 0 || offset + expected.Length > buf.Length)
+                return false;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (buf[offset + i] != expected[i])
+                    return false;
+            }
+            return true;
+        }
+
+        private static byte[] BuildCallBytes(long fromRva, long targetRva)
+        {
+            var buf = new byte[CallRel32Len];
+            buf[0] = 0xE8;
+            Buffer.BlockCopy(BitConverter.GetBytes(checked((int)(targetRva - (fromRva + CallRel32Len)))), 0, buf, 1, 4);
+            return buf;
+        }
+
+        private static byte[] BuildRainStub(RainSites rain, uint floatBits)
+        {
+            var stub = new byte[RainStubLen];
+            Buffer.BlockCopy(RainStubPrologue, 0, stub, 0, RainStubPrologue.Length);
+            Buffer.BlockCopy(BuildCallBytes(rain.CaveRva + RainCallOffset, rain.StepWeatherRva), 0, stub, RainCallOffset, CallRel32Len);
+            Buffer.BlockCopy(RainStubMovPrefix, 0, stub, RainMovOffset, RainStubMovPrefix.Length);
+            Buffer.BlockCopy(BitConverter.GetBytes(floatBits), 0, stub, RainImmOffset, 4);
+            Buffer.BlockCopy(RainStubEpilogue, 0, stub, RainEpilogueOffset, RainStubEpilogue.Length);
+            return stub;
+        }
+
+        internal static bool TryParseRainMode(string value, out RainMode mode)
+        {
+            switch ((value ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "normal":
+                    mode = RainMode.Normal;
+                    return true;
+                case "off":
+                    mode = RainMode.Off;
+                    return true;
+                case "on":
+                    mode = RainMode.On;
+                    return true;
+                default:
+                    mode = RainMode.Unavailable;
+                    return false;
+            }
+        }
+
+        private static string FormatRain(RainSites rain, RainMode mode, string how)
+        {
+            string label = mode.ToString().ToLowerInvariant();
+            if (rain == null) return "rain " + label;
+            return string.Format(
+                "rain {0} ({1}: step@{2:X}, calls={3}, cave@{4:X})",
+                label,
+                how,
+                rain.StepWeatherRva,
+                string.Join("/", rain.CallRvas.Select(c => c.ToString("X"))),
+                rain.CaveRva);
+        }
+
         private static Site MakeSite(string name, long textRva, byte[] code, int at, int len, int valueAt, int bias)
         {
             var pat = new byte?[len];
@@ -453,7 +710,8 @@ namespace DirtTownMorePlayers
                 if (rva >= 0 && rva < headerEnd) return Slice(rva, len);
                 foreach (var s in secs)
                 {
-                    if (rva >= s.Rva && rva < s.Rva + s.Size)
+                    long span = Math.Max(s.Size, s.RawSize);
+                    if (s.RawAt > 0 && rva >= s.Rva && rva < s.Rva + span)
                     {
                         int off = s.RawAt + (int)(rva - s.Rva);
                         int avail = Math.Min(len, s.RawAt + s.RawSize - off);
@@ -467,10 +725,14 @@ namespace DirtTownMorePlayers
             }
 
             var found = Find(ReadRva, out var findHow, forceLocate);
-            if (found == null) return "not found: this build isn't supported";
+            var rain = FindRain(ReadRva, out var rHow, forceLocate);
+            var rainState = ReadRainMode(rain, ReadRva);
+            string rainPart = FormatRain(rain, rainState, rHow);
+
+            if (found == null) return "not found: this build isn't supported | " + rainPart;
             var vals = ReadValues(found, ReadRva);
-            if (vals == null) return "not found: this build isn't supported";
-            return $"{findHow}: {string.Join(", ", found.Select((s, i) => $"{s.Name}@{s.Rva:X}={vals[i]}({vals[i] - s.Bias})"))}  -> {EffectiveMax(found, vals)} players";
+            if (vals == null) return "not found: this build isn't supported | " + rainPart;
+            return $"{findHow}: {string.Join(", ", found.Select((s, i) => $"{s.Name}@{s.Rva:X}={vals[i]}({vals[i] - s.Bias})"))}  -> {EffectiveMax(found, vals)} players | {rainPart}";
         }
 
         internal static ValueTuple<bool, string> ApplySites(
@@ -529,17 +791,96 @@ namespace DirtTownMorePlayers
             return result;
         }
 
+        internal static ValueTuple<bool, string> ApplyRainSites(
+            RainSites rain,
+            RainMode mode,
+            Func<long, int, byte[]> readRva,
+            Func<long, byte[], bool> writeBytes)
+        {
+            if (mode != RainMode.Normal && mode != RainMode.Off && mode != RainMode.On)
+                return ValueTuple.Create(false, "Pick normal, off, or on for rain.");
+
+            if (rain == null || ReadRainMode(rain, readRva) == RainMode.Unavailable)
+                return ValueTuple.Create(false, "Rain control isn't available on this Dirt Town version.");
+
+            if (mode == RainMode.Normal)
+            {
+                foreach (var callRva in rain.CallRvas)
+                {
+                    if (!writeBytes(callRva, BuildCallBytes(callRva, rain.StepWeatherRva)))
+                        return ValueTuple.Create(false, "Restoring rain call sites failed.");
+                }
+
+                var clear = new byte[RainStubLen];
+                if (rain.PadByte != 0)
+                {
+                    for (int i = 0; i < clear.Length; i++)
+                        clear[i] = rain.PadByte;
+                }
+                if (!writeBytes(rain.CaveRva, clear))
+                    return ValueTuple.Create(false, "Clearing rain hook failed.");
+            }
+            else
+            {
+                uint bits = mode == RainMode.Off ? RainOffFloatBits : RainOnFloatBits;
+                if (!writeBytes(rain.CaveRva, BuildRainStub(rain, bits)))
+                    return ValueTuple.Create(false, "Writing rain hook failed.");
+
+                foreach (var callRva in rain.CallRvas)
+                {
+                    if (!writeBytes(callRva, BuildCallBytes(callRva, rain.CaveRva)))
+                        return ValueTuple.Create(false, "Redirecting rain call sites failed.");
+                }
+            }
+
+            if (ReadRainMode(rain, readRva) != mode)
+                return ValueTuple.Create(false, "The rain change didn't stick.");
+
+            if (mode == RainMode.Off)
+                return ValueTuple.Create(true, "Rain is now permanently off (0.0 mm/h).");
+            if (mode == RainMode.On)
+                return ValueTuple.Create(true, "Rain is now permanently on (10.0 mm/h).");
+            return ValueTuple.Create(true, "Rain is back to normal.");
+        }
+
+        public ValueTuple<bool, string> ApplyRain(RainMode mode)
+        {
+            if (mode != RainMode.Normal && mode != RainMode.Off && mode != RainMode.On)
+                return ValueTuple.Create(false, "Pick normal, off, or on for rain.");
+
+            var st = Refresh();
+            if (st == PatchState.NotRunning || st == PatchState.NoAccess)
+                return ValueTuple.Create(false, "Dirt Town isn't running, or can't be reached.");
+
+            var result = ApplyRainSites(
+                rainSites,
+                mode,
+                (rva, len) => ReadBytes(exeBase + rva, len),
+                WriteBytes);
+
+            Refresh();
+            return result;
+        }
+
         public string Describe()
         {
             if (proc == null) return "-";
-            if (sites == null) return how;
-            return how + ": " + string.Join(", ", sites.Select(s =>
-            {
-                var buf = ReadBytes(exeBase + s.Rva, s.Pattern.Length);
-                if (buf == null) return s.Name + "=unreadable";
-                int raw = buf[s.ValueAt];
-                return string.Format("{0}@{1:X}={2}({3})", s.Name, s.Rva, raw, raw - s.Bias);
-            }));
+            string playerDesc = sites == null
+                ? how
+                : how + ": " + string.Join(", ", sites.Select(s =>
+                {
+                    var buf = ReadBytes(exeBase + s.Rva, s.Pattern.Length);
+                    if (buf == null) return s.Name + "=unreadable";
+                    int raw = buf[s.ValueAt];
+                    return string.Format("{0}@{1:X}={2}({3})", s.Name, s.Rva, raw, raw - s.Bias);
+                }));
+            return playerDesc + " | " + FormatRain(rainSites, CurrentRain, rainHow);
+        }
+
+        private bool WriteBytes(long rva, byte[] data)
+        {
+            return Native.WriteProcessMemory(handle, (IntPtr)(exeBase + rva), data, (IntPtr)data.Length, out var written)
+                && written == (IntPtr)data.Length;
         }
 
         private byte[] ReadBytes(long addr, int len)
@@ -558,7 +899,10 @@ namespace DirtTownMorePlayers
             proc = null;
             sites = null;
             how = "-";
+            rainSites = null;
+            rainHow = "-";
             CurrentMax = 0;
+            CurrentRain = RainMode.Unavailable;
         }
 
         public void Dispose() => Detach();

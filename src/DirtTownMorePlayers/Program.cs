@@ -54,12 +54,24 @@ namespace DirtTownMorePlayers
                 return 0;
             }
 
+            if (cmd == "--help")
+            {
+                PrintUsage();
+                return 0;
+            }
+
             using (var game = new GamePatch())
             {
                 var st = game.Refresh();
                 if (cmd == "--status")
                 {
-                    Console.WriteLine(string.Format("state {0}, pid {1}, max players {2}, sites {3}", st, game.Pid, game.CurrentMax, game.Describe()));
+                    Console.WriteLine(string.Format(
+                        "state {0}, pid {1}, max players {2}, rain {3}, sites {4}",
+                        st,
+                        game.Pid,
+                        game.CurrentMax,
+                        game.CurrentRain.ToString().ToLowerInvariant(),
+                        game.Describe()));
                     return 0;
                 }
 
@@ -70,9 +82,21 @@ namespace DirtTownMorePlayers
                     return r.Item1 ? 0 : 1;
                 }
 
-                Console.WriteLine("usage: DirtTownMorePlayers.exe [--status | --apply N | --snapshot file.png | --scan dirttown.exe]");
+                if (cmd == "--rain" && args.Length > 1 && GamePatch.TryParseRainMode(args[1], out var rainMode))
+                {
+                    var r = game.ApplyRain(rainMode);
+                    Console.WriteLine((r.Item1 ? "ok: " : "failed: ") + r.Item2 + "  [" + game.Describe() + "]");
+                    return r.Item1 ? 0 : 1;
+                }
+
+                PrintUsage();
                 return 2;
             }
+        }
+
+        private static void PrintUsage()
+        {
+            Console.WriteLine("usage: DirtTownMorePlayers.exe [--status | --apply N | --rain <normal|off|on> | --snapshot file.png | --scan dirttown.exe | --scan-locate dirttown.exe]");
         }
     }
 }
