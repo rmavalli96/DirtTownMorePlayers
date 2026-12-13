@@ -6,6 +6,7 @@ A lightweight, runtime-only memory patcher for **Dirt Town** that raises the mul
 
 - **Original Creator:** **PSYCHO** (created the original Dirt Town More Players mod through `v1.2.0`).
 - **Updates (`v1.3.0`–`v1.4.1`):** Updated by **rmavalli96** to keep the mod working after the **December 10, 2026** Dirt Town game update and add permanent rain control (all credit for creating the original mod goes to PSYCHO).
+- **Update (`v1.5.0`):** Support for the **December 13, 2026** Dirt Town update (Steam build `27345207`, game `0.2.0`).
 
 ---
 
@@ -20,7 +21,7 @@ Starting with the December 10, 2026 Dirt Town update, the game validates the 4-p
 
 ## How to Use
 
-1. Download **`DirtTownMorePlayers-v1.4.1.zip`** from [Releases](../../releases) (or use `DirtTownMorePlayers.exe` directly) and extract it anywhere (e.g., Desktop).
+1. Download **`DirtTownMorePlayers-v1.5.0.zip`** from [Releases](../../releases) (or use `DirtTownMorePlayers.exe` directly) and extract it anywhere (e.g., Desktop).
 2. Double-click `DirtTownMorePlayers.exe` (nothing to install).
    - If Windows SmartScreen appears, click **More info** -> **Run anyway**.
 3. Leave the app open (minimised is fine) on **both the host and joining PCs**.
@@ -33,7 +34,7 @@ Starting with the December 10, 2026 Dirt Town update, the game validates the 4-p
   - **On:** Keeps rain rate at `10.0 mm/h` on every active simulation tick.
   - **Multiplayer note:** The host controls and syncs session weather (`rain_rate`), so rain override should be set by the **host** (joiners can keep `Normal` or match the host).
 - **No game files are modified on disk.** Closing the app and restarting Dirt Town restores vanilla players and weather.
-- **Supported builds:** Dirt Town `0.1.0`, staging/beta, and the `2026-12-10` update (with automatic pattern-search fallback for minor updates). Your selections are saved in `%APPDATA%\DirtTownMorePlayers\settings.txt`.
+- **Supported builds:** Dirt Town `0.1.0`, staging/beta, the `2026-12-10` update and the `2026-12-13` update (`0.2.0`) (with automatic pattern-search fallback for minor updates). Your selections are saved in `%APPDATA%\DirtTownMorePlayers\settings.txt`.
 
 ---
 
@@ -77,11 +78,11 @@ src/
     GamePatch.cs               # PE section reader, known profiles, dynamic Locate & RPM/WPM
     Native.cs                  # Win32 kernel32 P/Invoke bindings
     Theme.cs                   # UI color palette
-    AssemblyInfo.cs            # Assembly metadata & version (1.4.1)
+    AssemblyInfo.cs            # Assembly metadata & version (1.5.0)
     app.manifest               # DPI awareness, asInvoker UAC, Windows 10/11 support
     build.ps1                  # Reproducible build script
 release/
-  DirtTownMorePlayers-v1.4.1.zip
+  DirtTownMorePlayers-v1.5.0.zip
   RELEASE_NOTES.md
   SHA256SUMS.txt
 ```
@@ -90,7 +91,7 @@ release/
 
 ## Building from Source
 
-Requires Windows with **.NET Framework 4.8** runtime and either Visual Studio Build Tools (Roslyn `csc.exe`) or the built-in .NET Framework 4.x `csc.exe`:
+Requires Windows with the **.NET Framework 4.8** runtime and Visual Studio (any edition: Build Tools, Community, Professional or Enterprise) for its Roslyn `csc.exe`. The .NET Framework's own `csc.exe` only supports C# 5 and cannot build this source:
 
 ```powershell
 pwsh -File src\DirtTownMorePlayers\build.ps1

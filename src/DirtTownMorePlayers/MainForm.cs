@@ -176,7 +176,7 @@ namespace DirtTownMorePlayers
             hint.MaximumSize = new Size(S(430), 0);
             hint.Margin = Padding.Empty;
             hint.Font = new Font("Segoe UI", 9f);
-            hint.Text = "Both the host and joining players need this running for 5-8 player games (since the Dec 10 update checks the 4-player cap on the client too). Keep this window open while playing (minimised is fine). All changes stay in memory, so Dirt Town returns to normal whenever it starts without this app.";
+            hint.Text = "Both the host and joining players need this running for 5-8 player games (since the Dec 10 update the 4-player cap is checked on the joining client too). Supports the Dec 13 update. Keep this window open while playing (minimised is fine). All changes stay in memory, so Dirt Town returns to normal whenever it starts without this app.";
 
             var items = new Control[] { hdr, statusRow, big, sub, pickLabel, pickRow, rainLabel, rainRow, rainNote, lastAction, hint };
             foreach (var c in items)
