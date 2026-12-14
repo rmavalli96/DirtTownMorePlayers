@@ -1,3 +1,20 @@
+# Dirt Town More Players v1.5.0
+
+Compatibility update for the **December 13, 2026** Dirt Town update (Steam build `27345207`, game `0.2.0`, `3c3449b46d64`).
+Original mod created by **PSYCHO**; v1.3.0 to v1.4.1 by **rmavalli96**.
+
+## What's Changed in v1.5.0
+- Added known profile `2026-12-13` for all 7 player-cap sites (`cap@BC567E`, `log@BCA9CC`, `text@BCA9F5`, `welcome_cap@BA1AB0`, `welcome_log@BA1D44`, `roster_cap@BC4CE5`, `roster_log@BC4CEB`) and the rain hook (`step@CDAC60`, `calls=F5189A/F554DD`, `cave@1C25C00`).
+- `Locate` now recognises the new code shapes, so the search fallback keeps working:
+  - Host `cap`: the game now tests `cmp r, N-1 ; jle ok ; test r8, r8 ; jne full` instead of `cmp r, N-1 ; jg full`.
+  - `text`: the count for "the game is full: N players are in" is now `mov edx, N ; mov rcx, reg ; call fullText` (the call is checked to reference that string).
+- Rain hook: this build's `.text` has no tail padding on disk (`VirtualSize == SizeOfRawData`), so the cave is placed in the zero-filled rest of `.text`'s last mapped page. `--scan` models the loader's zero fill so it reports the same result as a live attach.
+- `build.ps1` finds Roslyn `csc.exe` in any Visual Studio edition (Community/Professional/Enterprise/Build Tools); the .NET Framework's C# 5 compiler can't build this source.
+
+Verified against the 2026-12-13 `dirttown.exe` offline: both the known profile and `--scan-locate` find all sites; applying 6 players rewrites exactly the 7 cap bytes (`cmp r10d,5`, `cmp eax,4`, `cmp r12d,5`, three `6` counts); rain Off installs `sub rsp,28h; call StepWeather; mov dword [rbx+850h],0; add rsp,28h; ret`; restoring to 4 players and Normal rain gives back a byte-identical image.
+
+---
+
 # Dirt Town More Players v1.4.1
 
 Updated by **rmavalli96** (crash fix for Win64 ABI stack frame in the `Rain override` hook).  
